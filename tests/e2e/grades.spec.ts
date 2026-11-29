@@ -340,3 +340,77 @@ test.describe('Боссы и конец забега', () => {
     expect(over).toContain('не убит в срок');
   });
 });
+
+test.describe('Регрессии баланса', () => {
+  test('врагов на арене не тысячи', async ({ page }) => {
+    await startGame(page);
+
+    // Убиваем ластика: из него должны выпасть ровно два осколка, и
+    // они больше не должны делиться. Раньше дети наследовали
+    // kind: 'splitter' и делились снова — врагов становилось 2, 4, 8...
+    const counts = await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      const before = s.enemies.length;
+
+      // Спавним ластика прямо на игрока и убиваем его уроном.
+      s.spawnEnemy('eraser', s.player.x + 40, s.player.y);
+      const eraser = s.enemies.find((e: any) => e.state.def.id === 'eraser');
+      eraser.takeDamage(999);
+      s.onEnemyKilled(eraser);
+      s.enemies = s.enemies.filter((e: any) => e !== eraser);
+
+      const afterFirst = s.enemies.length;
+      const shards = s.enemies.filter((e: any) => e.state.def.id.includes('split'));
+
+      // Убиваем осколок — он тоже не должен делиться.
+      if (shards[0]) {
+        shards[0].takeDamage(999);
+        s.onEnemyKilled(shards[0]);
+        s.enemies = s.enemies.filter((e: any) => e !== shards[0]);
+      }
+      const afterSecond = s.enemies.length;
+
+      return {
+        before,
+        afterFirst,
+        afterSecond,
+        shardCount: shards.length,
+        shardKinds: shards.map((e: any) => e.state.def.kind),
+      };
+    });
+
+    // Из одного ластика — два осколка.
+    expect(counts.afterFirst - counts.before).toBe(2);
+    expect(counts.shardCount).toBe(2);
+    // Осколки — обычные враги, а не делилки.
+    expect(counts.shardKinds.every((k: string) => k === 'swarm')).toBe(true);
+    // Убийство осколка не плодит новых.
+    expect(counts.afterSecond - counts.afterFirst).toBe(0);
+  });
+
+  test('орбита бьёт по тику, а не каждый кадр', async ({ page }) => {
+    await startGame(page);
+
+    // Даём игроку ластик и ставим врага рядом с орбитой.
+    const perSecond = await page.evaluate(async () => {
+      const s = (window as any).__game.scene.getScene('Game');
+      s.weapons.add('eraser');
+      s.recalcStats?.();
+
+      // Один враг с огромным HP — считаем, сколько урона он получил.
+      s.spawnEnemy('textbook', s.player.x + 60, s.player.y);
+      const target = s.enemies.find((e: any) => e.state.def.id === 'textbook');
+      target.state.hp = 1e6;
+      target.state.maxHp = 1e6;
+
+      const before = s.damageDealt;
+      await new Promise((r) => setTimeout(r, 2000));
+      return (s.damageDealt - before) / 2;
+    });
+
+    // Ластик бьёт раз в 100 мс, урон 1 -> 10 в секунду. Раньше орбита
+    // била каждый кадр (60 раз в секунду) — вшестеро больше.
+    expect(perSecond).toBeGreaterThan(0);
+    expect(perSecond).toBeLessThan(30);
+  });
+});

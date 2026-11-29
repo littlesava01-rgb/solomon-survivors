@@ -161,6 +161,8 @@ while ((Date.now() - start) / 1000 < 900) {
     return {
       alive: !!boss,
       hp: boss?.state.hp ?? 0,
+      bossDist: boss ? Math.round(Math.hypot(boss.x - s.player.x, boss.y - s.player.y)) : -1,
+      enemies: s.enemies.length,
       maxHp: boss?.state.maxHp ?? 0,
       elapsedMs: s.elapsedMs,
       damage: s.damageDealt,
@@ -175,7 +177,7 @@ while ((Date.now() - start) / 1000 < 900) {
     const perSec = snap.damage - last.damage;
     console.log(
       `  ${(snap.elapsedMs / 60000).toFixed(2)} мин  HP ${snap.hp}/${snap.maxHp}  ` +
-        `урон/с ${perSec.toFixed(1)}`
+        `до босса ${snap.bossDist}px  врагов ${snap.enemies}  урон ${perSec.toFixed(0)}`
     );
   }
   last = snap;

@@ -102,6 +102,16 @@ export class GameScene extends Phaser.Scene {
   /** Сколько всего нанесено урона врагам — для замера DPS. */
   damageDealt = 0;
   /**
+   * Урон, нанесённый по одной цели за секунду.
+   *
+   * Отдельный счётчик от damageDealt: тот считает ВСЕ попадания, а
+   * зоны и снаряды с пробитием задевают по нескольку врагов, и сумма
+   * разрастается. А босс — он один, и получает по одному попаданию.
+   * Именно «урон по одной цели» и есть то, чем босса приходится
+   * убивать пять минут.
+   */
+  private damageToPrimary = 0;
+  /**
    * Урон по секундам: кольцевой буфер последних DPS_WINDOW_SECONDS секунд.
    *
    * По нему считается, сколько урона игрок наносит в минуту, — а по
@@ -110,10 +120,16 @@ export class GameScene extends Phaser.Scene {
    * каждой минуте забега.
    */
   private readonly damagePerSecond: number[] = [];
+  /** Урон по одной цели по секундам — по нему считается HP босса. */
+  private readonly primaryPerSecond: number[] = [];
   /** Урон, накопленный внутри текущей секунды. */
   private damageSecondAccumulator = 0;
   /** Счётчик урона на момент начала текущей секунды. */
   private damageAtSecondStart = 0;
+  /** Урон по одной цели, накопленный внутри текущей секунды. */
+  private primarySecondAccumulator = 0;
+  /** Счётчик урона по одной цели на момент начала секунды. */
+  private primaryAtSecondStart = 0;
   /** Сколько миллисекунд идёт текущая секунда. */
   private damageSecondTimer = 0;
   /** Сколько секунд урона держим в буфере. */
@@ -164,8 +180,12 @@ export class GameScene extends Phaser.Scene {
     this.healsCollected = 0;
     this.damageDealt = 0;
     this.damagePerSecond.length = 0;
+    this.primaryPerSecond.length = 0;
     this.damageSecondAccumulator = 0;
     this.damageAtSecondStart = 0;
+    this.primarySecondAccumulator = 0;
+    this.primaryAtSecondStart = 0;
+    this.damageToPrimary = 0;
     this.damageSecondTimer = 0;
     this.activeBosses.clear();
     this.heals.length = 0;
@@ -331,11 +351,16 @@ export class GameScene extends Phaser.Scene {
     // Раскладываем накопленный урон по секундам.
     this.damageSecondAccumulator += this.damageDealt - this.damageAtSecondStart;
     this.damageAtSecondStart = this.damageDealt;
+    this.primarySecondAccumulator +=
+      this.damageToPrimary - this.primaryAtSecondStart;
+    this.primaryAtSecondStart = this.damageToPrimary;
     this.damageSecondTimer += dt;
     if (this.damageSecondTimer >= 1000) {
       this.damageSecondTimer -= 1000;
       this.damagePerSecond.push(this.damageSecondAccumulator);
       this.damageSecondAccumulator = 0;
+      this.primaryPerSecond.push(this.primarySecondAccumulator);
+      this.primarySecondAccumulator = 0;
       if (this.damagePerSecond.length > GameScene.DPS_WINDOW_SECONDS) {
         this.damagePerSecond.shift();
       }
@@ -454,7 +479,10 @@ export class GameScene extends Phaser.Scene {
    * в начале у игрока одно оружие, и по нему судить о силе билда нельзя.
    */
   private playerDpsPerMinute(): number {
-    const window = this.damagePerSecond.slice(-60);
+    // Урон по одной цели: босс — он одна цель, и получает ровно столько.
+    // Суммарный урон не годится: зоны бьют по десятку врагов сразу,
+    // и по боссу достаётся доля.
+    const window = this.primaryPerSecond.slice(-60);
     if (window.length < 20) return 0;
     const total = window.reduce((a, b) => a + b, 0);
     return (total / window.length) * 60;
@@ -479,16 +507,12 @@ export class GameScene extends Phaser.Scene {
     // Если замеров ещё мало (первые минуты), берём базовое значение.
     if (dps <= 0) return boss.hp;
 
-    // Поправка на «средний» урон.
-    //
-    // Счётчик damageDealt считает ВСЕ попадания, включая пробития: один
-    // карандаш, прошивший трёх врагов, засчитывается трижды. Босс же
-    // получает только одиночные попадания — он один. Замер показал:
-    // суммарный DPS 487 в минуту, из них босс получает 357.
-    //
-    // Замер: суммарный DPS 487 в минуту, из них босс получает 281.
-    // Коэффициент 0.58 переводит «суммарный урон» в «урон по боссу».
-    const scaled = Math.round(dps * baseMinutes * 0.58);
+    // Поправка на рост силы за время боя: пока игрок бьёт босса, он
+    // качается, и DPS растёт. Замеры:
+    //   без поправки — босс умирал за 3.15 минуты (сила выросла);
+    //   с поправкой 1.6 — босс не умирал за 5 минут (слишком живучий).
+    // Отсюда 1.25: бой длится около пяти минут.
+    const scaled = Math.round(dps * baseMinutes * 1.25);
 
     // Не опускаемся ниже трети базы и не уходим выше тройного потолка:
     // иначе плохой билд или внезапно удачный дают дикий разброс.
@@ -881,14 +905,36 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  /** Ластик делится на два меньших. */
+  /**
+   * Ластик делится на два меньших.
+   *
+   * Дети — обычные враги (kind: 'swarm'), а не делилки. Раньше они
+   * наследовали kind: 'splitter', и каждый из них при смерти делился
+   * ещё на два: врагов становилось 2, 4, 8... За пять минут на арене
+   * оказывалось больше полутора тысяч врагов, а игрок физически не мог
+   * их убить — урон не попадал по цели.
+   */
   private spawnSplitter(enemy: Enemy): void {
     const def = enemy.state.def;
     for (let i = 0; i < 2; i++) {
       const angle = (Math.PI * 2 * i) / 2 + Math.random();
+      // Дети не боссы и не делилки: иначе босс-Дневник размножался бы
+      // на куски того же размера, а его осколки — ещё.
+      const childId = `${def.id}-split`;
       const child = new Enemy(
         this,
-        { ...def, hp: 12, speed: def.speed * 1.25, xp: 1, scale: 0.7 },
+        {
+          ...def,
+          id: childId,
+          name: def.name,
+          kind: 'swarm',
+          isBoss: false,
+          hp: 2,
+          speed: def.speed * 1.25,
+          xp: 1,
+          scale: 0.7,
+          radius: Math.round(def.radius * 0.7),
+        },
         enemy.x + Math.cos(angle) * 20,
         enemy.y + Math.sin(angle) * 20,
         1,
@@ -975,6 +1021,9 @@ export class GameScene extends Phaser.Scene {
 
         p.hitEnemies.push(enemy.state.uid);
         this.damageDealt += p.damage;
+        // Первое попадание снаряда считаем «уроном по одной цели»:
+        // дальше снаряд идёт насквозь и бьёт уже вторую, третью.
+        if (p.hitEnemies.length === 1) this.damageToPrimary += p.damage;
         const dead = enemy.takeDamage(p.damage);
         if (dead) {
           this.onEnemyKilled(enemy);

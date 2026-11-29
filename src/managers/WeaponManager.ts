@@ -141,7 +141,9 @@ export class WeaponManager {
             ctx.playerY,
             level.radius ?? 60,
             this.damageOf(rt, ctx),
-            22
+            22,
+            // Урон по тику: как часто ластик бьёт по врагу.
+            level.cooldownMs
           );
         }
         while (effects.orbits.length > count) {
@@ -152,6 +154,7 @@ export class WeaponManager {
         for (const orbit of effects.orbits) {
           orbit.radius = level.radius ?? 60;
           orbit.damage = this.damageOf(rt, ctx);
+          orbit.tickMs = level.cooldownMs;
         }
       }
 

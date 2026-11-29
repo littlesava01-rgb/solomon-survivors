@@ -15,6 +15,10 @@ export interface OrbitItem {
   damage: number;
   /** Внутренний радиус, куда врагов не задевает (свой хвост). */
   hitRadius: number;
+  /** Как часто наносится урон (мс). Задаётся КД оружия. */
+  tickMs: number;
+  /** Сколько осталось до следующего тика урона. */
+  tickTimer: number;
 }
 
 /** Зона урона на земле. */
@@ -54,7 +58,8 @@ export class PersistentEffects {
     y: number,
     radius: number,
     damage: number,
-    hitRadius: number
+    hitRadius: number,
+    tickMs = 100
   ): void {
     const sprite = this.scene.add.image(x, y, spriteKey).setDepth(7);
     this.orbits.push({
@@ -63,6 +68,8 @@ export class PersistentEffects {
       radius,
       damage,
       hitRadius,
+      tickMs,
+      tickTimer: tickMs,
     });
     this.orbitAngle += (Math.PI * 2) / Math.max(1, this.orbits.length);
   }
@@ -137,12 +144,20 @@ export class PersistentEffects {
       orbit.sprite.setPosition(ox, oy);
       orbit.sprite.rotation += (dt / 1000) * 6;
 
-      for (let i = 0; i < enemies.length; i++) {
-        const e = enemies[i];
-        if (e.isDead) continue;
-        const d = Math.hypot(e.x - ox, e.y - oy);
-        if (d <= orbit.hitRadius + e.radius) {
-          hits.push({ enemyIndex: i, damage: orbit.damage });
+      // Урон наносится по тику, а не каждый кадр. Раньше орбита била
+      // по 60 раз в секунду: с уроном 1 это 60 урона в секунду вместо
+      // 10, а с толпой вокруг — в разы больше. Из-за этого и DPS, и
+      // скорость убийств были в разы завышены.
+      orbit.tickTimer -= dt;
+      if (orbit.tickTimer <= 0) {
+        orbit.tickTimer = orbit.tickMs;
+        for (let i = 0; i < enemies.length; i++) {
+          const e = enemies[i];
+          if (e.isDead) continue;
+          const d = Math.hypot(e.x - ox, e.y - oy);
+          if (d <= orbit.hitRadius + e.radius) {
+            hits.push({ enemyIndex: i, damage: orbit.damage });
+          }
         }
       }
     }
