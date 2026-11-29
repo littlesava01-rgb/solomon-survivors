@@ -63,6 +63,48 @@ ENEMIES = [
      "wide rounded shape"),
 ]
 
+# Оценки. Три новых врага: «Единица», «Двойка», «Тройка». Это крупные
+# арабские цифры, написанные толстым шрифтом: единица чёрная, двойка
+# красная, тройка синяя. Читаются на арене мгновенно и сразу понятно,
+# кто есть кто.
+#
+# Держим их в отдельной группе: свой лист grades-1.png.
+GRADES = [
+    ("enemy-unit", 56, 56,
+     "a large bold Arabic numeral digit 1 written in solid black ink, "
+     "blocky sans-serif scoreboard shape with very thick strokes, drawn as a "
+     "physical object standing on the ground, seen from a three-quarter "
+     "top-down game angle, alone, no other digits"),
+
+    ("enemy-two", 56, 56,
+     "a large bold Arabic numeral digit 2 written in solid red ink, "
+     "blocky sans-serif scoreboard shape with very thick strokes, drawn as a "
+     "physical object standing on the ground, seen from a three-quarter "
+     "top-down game angle, alone, no other digits"),
+
+    ("enemy-three", 56, 56,
+     "a large bold Arabic numeral digit 3 written in solid blue ink, "
+     "blocky sans-serif scoreboard shape with very thick strokes, drawn as a "
+     "physical object standing on the ground, seen from a three-quarter "
+     "top-down game angle, alone, no other digits"),
+]
+
+# Лут, восстанавливающий здоровье. Выпадает из врагов.
+HEAL = [
+    ("pickup-apple", 32, 32,
+     "a single glossy red apple with one green leaf and a short brown "
+     "stem, seen from directly above, small round shape"),
+
+    ("pickup-thermos", 32, 32,
+     "a small green metal thermos flask with a silver screw cap and a thin "
+     "wisp of white steam rising from the top, seen from directly above, "
+     "compact shape"),
+
+    ("pickup-jam", 32, 32,
+     "a squat glass jar of dark red berry jam with a red-and-white checkered "
+     "cloth lid tied on top, seen from directly above, small round shape"),
+]
+
 # Снаряды и лут отдельным списком: у них другая роль в кадре (мельче,
 # должны читаться как летящие предметы), иначе модель рисует их так же,
 # как врагов, и они сливаются в кадре.
@@ -126,29 +168,35 @@ EFFECTS = [
 ]
 
 # ── Боссы (этап 4) ──────────────────────────────────────────────────────────
-# Боссы крупные: 160-224 px. Их лучше генерировать одиночными кадрами
+# Боссы: 88-104 px. Они лишь немного крупнее обычных врагов, поэтому
+# генерируем их одиночными кадрами
 # 1024x1024, а не в общей сетке — на общей модель теряет детали.
 
 BOSSES = [
-    ("boss-exam", 160, 160,
+    ("boss-exam", 88, 88,
      "a giant folded exam paper sheet covered in dense scribbled handwriting "
      "lines, with a large red pen slashing diagonally across it, angry "
      "angular shape, seen from a three-quarter top-down game angle, "
      "imposing heavy silhouette"),
 
-    ("boss-diary", 192, 192,
+    ("boss-diary", 96, 96,
      "a huge closed diary notebook with a marbled dark cover, a stretched "
      "rubber band and a big red mark on the cover, bulky heavy shape, "
      "seen from a three-quarter top-down game angle"),
 
-    ("boss-diploma", 224, 224,
+    ("boss-diploma", 104, 104,
      "a giant rolled certificate scroll tied with a red ribbon, unfurling "
      "slightly at one end, ornate shape, seen from a three-quarter top-down "
      "game angle, largest and heaviest silhouette of the set"),
 ]
 
+# Оценки и лечебный лут нарисованы на одном листе 3x2 (шесть ячеек),
+# поэтому в каталоге они идут одной группой из шести элементов.
+GRADES_AND_HEAL = GRADES + HEAL
+
 GROUPS = {
     "enemies": ENEMIES,
+    "grades": GRADES_AND_HEAL,
     "projectiles": PROJECTILES,
     "weapons": WEAPONS,
     "effects": EFFECTS,

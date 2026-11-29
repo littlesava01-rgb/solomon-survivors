@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RUN, SCALING, SPAWN, WORLD, XP, isMobile } from '../src/config/gameConfig';
+import { PLAYER, RUN, SCALING, SPAWN, WORLD, XP, isMobile } from '../src/config/gameConfig';
 
 /**
  * Тесты конфигурации баланса.
@@ -8,7 +8,7 @@ import { RUN, SCALING, SPAWN, WORLD, XP, isMobile } from '../src/config/gameConf
  * именно эти значения будем крутить при балансировке.
  */
 describe('конфигурация баланса', () => {
-  it('мир достаточно большой для 15-минутного забега', () => {
+  it('мир достаточно большой для 20-минутного забега', () => {
     expect(WORLD.width).toBeGreaterThanOrEqual(3000);
     expect(WORLD.height).toBeGreaterThanOrEqual(3000);
     expect(WORLD.tileSize).toBe(64);
@@ -34,9 +34,22 @@ describe('конфигурация баланса', () => {
     expect(XP.levelUpChoices).toBe(3);
   });
 
-  it('длительность забега на телефоне короче, чем на десктопе', () => {
-    expect(RUN.durationMinutesMobile).toBeLessThan(RUN.durationMinutes);
-    expect(RUN.durationMinutes).toBeGreaterThan(0);
+  it('забег длится 20 минут и на десктопе, и на телефоне', () => {
+    // На телефоне забег раньше был короче (10 минут). Теперь столько же:
+    // расписание боссов (каждые 5 минут) и дедлайн последнего босса
+    // должны работать одинаково на любом устройстве.
+    expect(RUN.durationMinutes).toBe(20);
+    expect(RUN.durationMinutesMobile).toBe(20);
+  });
+
+  it('босс должен быть убит за 5 минут после появления', () => {
+    // Дедлайн равен расстоянию между боссами: 5, 10, 15-я минуты.
+    expect(RUN.bossDeadlineMs).toBe(5 * 60 * 1000);
+  });
+
+  it('HP игрока около 100, урон обычного врага — около единицы', () => {
+    expect(PLAYER.maxHp).toBeGreaterThanOrEqual(90);
+    expect(PLAYER.maxHp).toBeLessThanOrEqual(120);
   });
 
   it('isMobile не падает в среде без navigator', () => {

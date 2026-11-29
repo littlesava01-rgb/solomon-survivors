@@ -11,6 +11,9 @@ import bossDiary from '../../art/sprites/boss-diary.png';
 import bossDiploma from '../../art/sprites/boss-diploma.png';
 import bossExam from '../../art/sprites/boss-exam.png';
 import enemyBackpack from '../../art/sprites/enemy-backpack.png';
+import enemyThree from '../../art/sprites/enemy-three.png';
+import enemyTwo from '../../art/sprites/enemy-two.png';
+import enemyUnit from '../../art/sprites/enemy-unit.png';
 import enemyChalk from '../../art/sprites/enemy-chalk.png';
 import enemyDiary from '../../art/sprites/enemy-diary.png';
 import enemyEraser from '../../art/sprites/enemy-eraser.png';
@@ -22,7 +25,10 @@ import enemyRuler from '../../art/sprites/enemy-ruler.png';
 import enemyTextbook from '../../art/sprites/enemy-textbook.png';
 import fxFormula from '../../art/sprites/fx-formula.png';
 import fxHitFlash from '../../art/sprites/fx-hit-flash.png';
+import pickupApple from '../../art/sprites/pickup-apple.png';
+import pickupJam from '../../art/sprites/pickup-jam.png';
 import pickupSatchel from '../../art/sprites/pickup-satchel.png';
+import pickupThermos from '../../art/sprites/pickup-thermos.png';
 import projPage from '../../art/sprites/proj-page.png';
 import wpnEraser from '../../art/sprites/wpn-eraser.png';
 import wpnInkSplat from '../../art/sprites/wpn-ink-splat.png';
@@ -44,9 +50,17 @@ export const SPRITES = {
   'enemy-diary': enemyDiary,
   'enemy-ink': enemyInk,
   'enemy-backpack': enemyBackpack,
+  // Оценки: единица, двойка, тройка
+  'enemy-unit': enemyUnit,
+  'enemy-two': enemyTwo,
+  'enemy-three': enemyThree,
   // Снаряды и лут
   'proj-page': projPage,
   'pickup-satchel': pickupSatchel,
+  // Лут, восстанавливающий здоровье
+  'pickup-apple': pickupApple,
+  'pickup-thermos': pickupThermos,
+  'pickup-jam': pickupJam,
   // Оружие и эффекты
   'wpn-pencil': wpnPencil,
   'wpn-eraser': wpnEraser,

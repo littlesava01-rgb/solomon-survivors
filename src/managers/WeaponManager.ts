@@ -181,17 +181,38 @@ export class WeaponManager {
     return rt.def.levels[rt.level - 1].damage * ctx.damageMultiplier;
   }
 
+  /**
+   * Ближайший враг — цель оружия.
+   *
+   * Босс имеет приоритет: если он в пределах 520 px (дальше оружие
+   * всё равно не достаёт), снаряды летят в него, а не в окружающую
+   * мелочь. Иначе босса невозможно убить — он стоит в толпе, а вся
+   * мелочь перехватывает снаряды. С боссом надо драться пять минут,
+   * и для этого он должен получать урон.
+   */
   private nearestEnemy(ctx: WeaponContext): Enemy | undefined {
     let best: Enemy | undefined;
     let bestDist = Infinity;
+    let boss: Enemy | undefined;
+    let bossDist = Infinity;
+
     for (const e of ctx.enemies) {
       if (e.isDead) continue;
       const d = Math.hypot(e.x - ctx.playerX, e.y - ctx.playerY);
+      if (e.state.def.isBoss) {
+        if (d < bossDist) {
+          bossDist = d;
+          boss = e;
+        }
+        continue;
+      }
       if (d < bestDist) {
         bestDist = d;
         best = e;
       }
     }
+
+    if (boss && bossDist <= 520) return boss;
     return best;
   }
 

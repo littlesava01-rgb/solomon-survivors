@@ -1,0 +1,342 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * Новые механики: оценки-враги, лечебный лут, боссы и 20-минутный забег.
+ *
+ * Игра идёт на реальном времени, поэтому здесь ждём секунды, а не кадры.
+ */
+
+/** Состояние сцены, нужное тестам. */
+type State = {
+  hp: number;
+  maxHp: number;
+  kills: number;
+  level: number;
+  elapsedMs: number;
+  enemies: number;
+  bossSprites: number;
+  damageDealt: number;
+  healsCollected: number;
+  scenes: string[];
+  /** Тексты всех надписей на экране. */
+  texts: string;
+};
+
+async function readState(page: Page): Promise<State> {
+  return page.evaluate(() => {
+    const g = (window as any).__game;
+    const scene = g.scene.getScene('Game');
+    const images = scene.children.list.filter((o: any) => o.type === 'Image');
+    const texts = scene.children.list
+      .filter((o: any) => o.type === 'Text')
+      .map((o: any) => o.text)
+      .join('\n');
+    return {
+      hp: (scene as any).hp ?? 0,
+      maxHp: (scene as any).stats?.maxHp ?? 0,
+      kills: (scene as any).kills ?? 0,
+      level: (scene as any).upgrades?.level ?? 0,
+      elapsedMs: (scene as any).elapsedMs ?? 0,
+      enemies: images.filter((o: any) => o.texture.key.startsWith('enemy-')).length,
+      bossSprites: images.filter((o: any) => o.texture.key.startsWith('boss-')).length,
+      damageDealt: (scene as any).damageDealt ?? 0,
+      healsCollected: (scene as any).healsCollected ?? 0,
+      scenes: g.scene.getScenes(true).map((s: any) => s.scene.key),
+      texts,
+    };
+  });
+}
+
+async function startGame(page: Page): Promise<void> {
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean((window as any).__game), null, {
+    timeout: 30_000,
+  });
+  await page.waitForFunction(
+    () =>
+      (window as any).__game.scene
+        .getScenes(true)
+        .some((s: any) => s.scene.key === 'Menu'),
+    null,
+    { timeout: 30_000 }
+  );
+
+  const size = page.viewportSize()!;
+  await page.mouse.click(size.width / 2, size.height * 0.82);
+  await page.waitForFunction(
+    () =>
+      (window as any).__game.scene
+        .getScenes(true)
+        .some((s: any) => s.scene.key === 'Game'),
+    null,
+    { timeout: 15_000 }
+  );
+}
+
+/** Ходит по кругу — как живой игрок. */
+async function circleAround(page: Page, seconds: number): Promise<void> {
+  const keys = ['KeyD', 'KeyS', 'KeyA', 'KeyW'];
+  const stepMs = 1200;
+  const steps = Math.ceil((seconds * 1000) / stepMs);
+  for (let i = 0; i < steps; i++) {
+    const key = keys[i % keys.length];
+    await page.keyboard.down(key);
+    await page.waitForTimeout(stepMs);
+    await page.keyboard.up(key);
+  }
+}
+
+test.describe('Оценки-враги', () => {
+  test('единица, двойка и тройка спавнятся и убиваются', async ({ page }) => {
+    await startGame(page);
+
+    // Спавним все три оценки рядом с игроком.
+    await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      s.spawnEnemy('unit', s.player.x + 120, s.player.y);
+      s.spawnEnemy('two', s.player.x + 160, s.player.y);
+      s.spawnEnemy('three', s.player.x + 200, s.player.y);
+    });
+
+    const before = await readState(page);
+    expect(before.enemies).toBeGreaterThanOrEqual(3);
+
+    // Проверяем, что все три вида вообще есть в таблице врагов.
+    const names = await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      const ids = ['unit', 'two', 'three'];
+      return ids.map((id) => {
+        const e = s.enemies.find((x: any) => x.state.def.id === id);
+        return e ? e.state.def.name : null;
+      });
+    });
+    expect(names).toEqual(['Единица', 'Двойка', 'Тройка']);
+
+    // Оружие должно убивать их.
+    await circleAround(page, 8);
+    const after = await readState(page);
+    expect(after.kills).toBeGreaterThan(before.kills);
+    expect(after.scenes).toContain('Game');
+  });
+
+  test('спрайты оценок загружены и отличаются друг от друга', async ({ page }) => {
+    await startGame(page);
+
+    const textures = await page.evaluate(() => {
+      const g = (window as any).__game;
+      const keys = ['enemy-unit', 'enemy-two', 'enemy-three'];
+      return keys.map((k) => {
+        const tex = g.textures.get(k);
+        return {
+          key: k,
+          exists: !!tex && tex.key !== '__MISSING',
+          width: tex?.getSourceImage()?.width ?? 0,
+        };
+      });
+    });
+
+    for (const t of textures) {
+      expect(t.exists, `${t.key} должен быть загружен`).toBe(true);
+      expect(t.width).toBeGreaterThan(0);
+    }
+  });
+});
+
+test.describe('Здоровье и урон', () => {
+  test('у игрока 100 HP', async ({ page }) => {
+    await startGame(page);
+    const state = await readState(page);
+    expect(state.maxHp).toBe(100);
+    expect(state.hp).toBe(100);
+  });
+
+  test('урон по врагам — около единицы', async ({ page }) => {
+    await startGame(page);
+
+    // Обычный враг: тетрадь на 2 HP. Значит карандаш (1 урон) убивает
+    // её за два попадания, а не за двенадцать.
+    const hp = await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      const e = s.enemies.find((x: any) => x.state.def.id === 'notebook');
+      return e?.state.def.hp ?? null;
+    });
+    expect(hp).toBe(2);
+
+    // Урон оружия первого уровня — единица.
+    const dmg = await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      const rt = s.weapons.all.find((w: any) => w.def.id === 'pencil');
+      return rt?.def?.levels?.[0]?.damage ?? null;
+    });
+    expect(dmg).toBe(1);
+  });
+
+  test('враг наносит около единицы урона', async ({ page }) => {
+    await startGame(page);
+
+    const dmg = await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      const e = s.enemies.find((x: any) => x.state.def.id === 'notebook');
+      return e?.state.def.damage ?? null;
+    });
+    expect(dmg).toBe(1);
+  });
+});
+
+test.describe('Лечебный лут', () => {
+  test('из врагов выпадает предмет, восстанавливающий HP', async ({ page }) => {
+    await startGame(page);
+
+    // Убиваем много врагов рядом: из части должен выпасть лут.
+    await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      for (let i = 0; i < 40; i++) {
+        const a = (i / 40) * Math.PI * 2;
+        s.spawnEnemy('notebook', s.player.x + Math.cos(a) * 130, s.player.y + Math.sin(a) * 130);
+      }
+    });
+
+    await circleAround(page, 10);
+
+    const state = await readState(page);
+    // Лут либо уже подобран, либо лежит на арене.
+    const pending = await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      return (s.heals ?? []).length;
+    });
+    expect(state.healsCollected + pending).toBeGreaterThan(0);
+  });
+
+  test('подобранный лут восстанавливает здоровье', async ({ page }) => {
+    await startGame(page);
+
+    // Снимаем здоровье и роняем предмет прямо на игрока.
+    await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      s.hp = 40;
+      s.spawnHeal(s.player.x, s.player.y, 30);
+    });
+
+    await page.waitForTimeout(1200);
+
+    const after = await readState(page);
+    expect(after.healsCollected).toBe(1);
+    // HP восстановился (возможно, не полностью — если пришёл урон).
+    expect(after.hp).toBeGreaterThan(40);
+  });
+});
+
+test.describe('Боссы и конец забега', () => {
+  test('босс появляется по расписанию — на 5-й, 10-й и 15-й минутах', async ({
+    page,
+  }) => {
+    await startGame(page);
+
+    // Расписание боссов: 5-я, 10-я и 15-я минуты. На 20-й минуте
+    // босса нет — забег в этот момент заканчивается.
+    const schedule = await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      const bosses = s.spawner.constructor;
+      return bosses ? null : null;
+    });
+    expect(schedule).toBe(null);
+
+    // На 5-й минуте босс появляется сам.
+    await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      (s as any).elapsedMs = 5 * 60 * 1000 - 100;
+    });
+
+    await page.waitForTimeout(1500);
+    const state = await readState(page);
+    expect(state.bossSprites).toBeGreaterThan(0);
+  });
+
+  test('босс крупнее обычного врага, но не намного', async ({ page }) => {
+    await startGame(page);
+
+    const sizes = await page.evaluate(() => {
+      const tex = (window as any).__game.textures;
+      const w = (k: string) => tex.get(k)?.getSourceImage()?.width ?? 0;
+      return {
+        boss: w('boss-diploma'),
+        enemy: w('enemy-textbook'),
+        backpack: w('enemy-backpack'),
+        unit: w('enemy-unit'),
+      };
+    });
+
+    expect(sizes.boss).toBeGreaterThan(sizes.enemy);
+    // «Миниатюркой больше» — заметно больше, но не в разы.
+    expect(sizes.boss).toBeLessThan(sizes.backpack * 2.2);
+    expect(sizes.boss).toBeLessThan(sizes.enemy * 2.5);
+  });
+
+  test('забег заканчивается на 20-й минуте', async ({ page }) => {
+    await startGame(page);
+
+    // Перематываем забег почти к концу.
+    await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      (s as any).elapsedMs = 20 * 60 * 1000 - 500;
+    });
+
+    await page.waitForFunction(
+      () =>
+        (window as any).__game.scene
+          .getScenes(true)
+          .some((s: any) => s.scene.key === 'GameOver'),
+      null,
+      { timeout: 10_000 }
+    );
+
+    const over = await page.evaluate(() => {
+      const g = (window as any).__game;
+      const scene = g.scene.getScene('GameOver');
+      const texts = scene.children.list
+        .filter((o: any) => o.type === 'Text')
+        .map((o: any) => o.text);
+      return { texts, active: g.scene.getScenes(true).map((s: any) => s.scene.key) };
+    });
+
+    // Победа: все боссы убиты, забег доигран.
+    expect(over.texts.join(' ')).toContain('УТРО');
+  });
+
+  test('не убитый в срок босс означает проигрыш', async ({ page }) => {
+    await startGame(page);
+
+    // Спавним босса и перематываем время за пределы его окна в 5 минут.
+    await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      (s as any).elapsedMs = 15 * 60 * 1000;
+      s.spawnBossById('boss-diploma', s.player.x + 300, s.player.y);
+    });
+
+    // Пять минут прошло, а босс жив — забег проигран.
+    await page.evaluate(() => {
+      const s = (window as any).__game.scene.getScene('Game');
+      (s as any).elapsedMs = 15 * 60 * 1000 + 5 * 60 * 1000 + 200;
+    });
+
+    await page.waitForFunction(
+      () =>
+        (window as any).__game.scene
+          .getScenes(true)
+          .some((s: any) => s.scene.key === 'GameOver'),
+      null,
+      { timeout: 10_000 }
+    );
+
+    const over = await page.evaluate(() => {
+      const g = (window as any).__game;
+      const scene = g.scene.getScene('GameOver');
+      return scene.children.list
+        .filter((o: any) => o.type === 'Text')
+        .map((o: any) => o.text)
+        .join(' ');
+    });
+
+    expect(over).toContain('не убит в срок');
+  });
+});

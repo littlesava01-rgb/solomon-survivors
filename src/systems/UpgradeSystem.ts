@@ -136,8 +136,15 @@ export class UpgradeSystem {
 
     // Добиваем до нужного количества повторениями (их нельзя выбрать,
     // но картошек должно быть ровно три).
+    //
+    // Повторяем ПЕРВЫЙ вариант: если доступных апгрейдов меньше трёх,
+    // а взять можно только один, то остальные карточки — копии. Раньше
+    // здесь стояло options[options.length % 3], и при единственном
+    // доступном апгрейде брался options[1] — то есть undefined. Игра
+    // падала с «Cannot read properties of undefined (reading 'kind')»,
+    // когда у игрока были выбраны все оружия и все пассивки.
     while (options.length < count && options.length > 0) {
-      options.push(options[options.length % 3]);
+      options.push(options[0]);
     }
     return options.slice(0, count);
   }

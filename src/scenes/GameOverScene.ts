@@ -11,6 +11,10 @@ export interface GameOverData {
   kills: number;
   level: number;
   time: number;
+  /** Победа (дожили до утра) или поражение. */
+  victory?: boolean;
+  /** Пояснение: почему забег закончился. */
+  reason?: string;
 }
 
 export class GameOverScene extends Phaser.Scene {
@@ -23,11 +27,13 @@ export class GameOverScene extends Phaser.Scene {
 
     this.cameras.main.setBackgroundColor('#0f172a');
 
+    const victory = data.victory === true;
+
     this.add
-      .text(width / 2, height * 0.22, 'ЗАБЕГ ОКОНЧЕН', {
+      .text(width / 2, height * 0.22, victory ? 'УТРО' : 'ЗАБЕГ ОКОНЧЕН', {
         fontFamily: 'system-ui, sans-serif',
         fontSize: '36px',
-        color: PALETTE.accent,
+        color: victory ? PALETTE.parchment : PALETTE.accent,
         stroke: PALETTE.shadow,
         strokeThickness: 6,
       })
@@ -37,7 +43,8 @@ export class GameOverScene extends Phaser.Scene {
       .text(
         width / 2,
         height * 0.34,
-        'За белкой Соломоном не уследили —\nнужно было сдать сессию.',
+        data.reason ??
+          'За белкой Соломоном не уследили —\nнужно было сдать сессию.',
         {
           fontFamily: 'system-ui, sans-serif',
           fontSize: '16px',

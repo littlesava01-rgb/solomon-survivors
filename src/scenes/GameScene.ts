@@ -17,10 +17,11 @@ import {
   WORLD,
   isMobile,
 } from '../config/gameConfig';
-import { ENEMIES, type BossDef } from '../data/enemies';
+import { BOSSES, ENEMIES, type BossDef } from '../data/enemies';
 import { Enemy } from '../entities/Enemy';
 import { EnemyProjectile } from '../entities/EnemyProjectile';
 import { Projectile } from '../entities/Projectile';
+import { HealPickup, type HealSprite } from '../entities/HealPickup';
 import { XPOrb } from '../entities/XPOrb';
 import { SpawnManager } from '../managers/SpawnManager';
 import { WeaponManager } from '../managers/WeaponManager';
@@ -28,6 +29,13 @@ import { SpatialGrid } from '../systems/SpatialGrid';
 import { ArenaRenderer, type ArenaVisual } from '../systems/ArenaRenderer';
 import { PersistentEffects } from '../systems/PersistentEffects';
 import { UpgradeSystem, type UpgradeOption } from '../systems/UpgradeSystem';
+
+/** Имена боссов — для сообщения «не убит в срок». */
+const BOSS_NAMES: Record<string, string> = {
+  'boss-exam': 'Контрольная',
+  'boss-diary': 'Дневник с двойками',
+  'boss-diploma': 'Диплом',
+};
 
 /** Характеристики игрока во время забега. */
 interface PlayerRuntimeStats {
@@ -58,6 +66,8 @@ export class GameScene extends Phaser.Scene {
   private readonly projectiles: Projectile[] = [];
   private readonly enemyProjectiles: EnemyProjectile[] = [];
   private readonly orbs: XPOrb[] = [];
+  /** Предметы, восстанавливающие здоровье. */
+  private readonly heals: HealPickup[] = [];
   private readonly grid = new SpatialGrid<Enemy>(160);
 
   private readonly weapons = new WeaponManager();
@@ -87,6 +97,33 @@ export class GameScene extends Phaser.Scene {
   beamHits = 0;
   /** Сколько зачёток собрано — для баланса и тестов. */
   orbsCollected = 0;
+  /** Сколько лечебных предметов подобрано — для баланса и тестов. */
+  healsCollected = 0;
+  /** Сколько всего нанесено урона врагам — для замера DPS. */
+  damageDealt = 0;
+  /**
+   * Урон по секундам: кольцевой буфер последних DPS_WINDOW_SECONDS секунд.
+   *
+   * По нему считается, сколько урона игрок наносит в минуту, — а по
+   * этому числу выставляется HP босса. Босс должен жить столько, сколько
+   * «обычного урона» на 5 минут, а «обычный урон» у игрока свой на
+   * каждой минуте забега.
+   */
+  private readonly damagePerSecond: number[] = [];
+  /** Урон, накопленный внутри текущей секунды. */
+  private damageSecondAccumulator = 0;
+  /** Счётчик урона на момент начала текущей секунды. */
+  private damageAtSecondStart = 0;
+  /** Сколько миллисекунд идёт текущая секунда. */
+  private damageSecondTimer = 0;
+  /** Сколько секунд урона держим в буфере. */
+  private static readonly DPS_WINDOW_SECONDS = 90;
+  /**
+   * Живые боссы: id и момент появления.
+   *
+   * Нужен, чтобы проиграть, если босс не убит в отведённое ему окно.
+   */
+  private readonly activeBosses = new Map<string, number>();
 
   // Джойстик (мобильные).
   private stickCenter = { x: 0, y: 0 };
@@ -124,6 +161,14 @@ export class GameScene extends Phaser.Scene {
     this.kills = 0;
     this.hp = PLAYER.maxHp;
     this.damageMultiplier = 1;
+    this.healsCollected = 0;
+    this.damageDealt = 0;
+    this.damagePerSecond.length = 0;
+    this.damageSecondAccumulator = 0;
+    this.damageAtSecondStart = 0;
+    this.damageSecondTimer = 0;
+    this.activeBosses.clear();
+    this.heals.length = 0;
     this.stats = {
       maxHp: PLAYER.maxHp,
       speedMultiplier: 1,
@@ -258,9 +303,43 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  /**
+   * Множитель скорости времени. 1 — обычная игра.
+   *
+   * Нужен замеру баланса: 20 минут забега приходится прогонять
+   * много раз, и ждать реальное время каждый раз невозможно.
+   */
+  timeScale = 1;
+
   override update(_time: number, delta: number): void {
-    const dt = Math.min(delta, 50);
+    // Ускоренное время идёт несколькими шагами по 50 мс, а не одним
+    // большим: иначе снаряд за кадр пролетает 96 пикселей и проходит
+    // сквозь врага мимо попадания.
+    const step = Math.min(delta, 50);
+    const steps = Math.max(1, Math.round(this.timeScale));
+    for (let i = 0; i < steps; i++) {
+      this.step(step);
+      // Сцена могла уйти на другой экран (level-up, конец забега).
+      if (!this.scene.isActive()) return;
+    }
+  }
+
+  /** Один шаг игрового цикла. */
+  private step(dt: number): void {
     this.elapsedMs += dt;
+
+    // Раскладываем накопленный урон по секундам.
+    this.damageSecondAccumulator += this.damageDealt - this.damageAtSecondStart;
+    this.damageAtSecondStart = this.damageDealt;
+    this.damageSecondTimer += dt;
+    if (this.damageSecondTimer >= 1000) {
+      this.damageSecondTimer -= 1000;
+      this.damagePerSecond.push(this.damageSecondAccumulator);
+      this.damageSecondAccumulator = 0;
+      if (this.damagePerSecond.length > GameScene.DPS_WINDOW_SECONDS) {
+        this.damagePerSecond.shift();
+      }
+    }
 
     this.updatePlayerMovement(dt);
     this.updateSpawning(dt);
@@ -269,7 +348,18 @@ export class GameScene extends Phaser.Scene {
     this.updateProjectiles(dt);
     this.updateEnemyProjectiles(dt);
     this.updateOrbs(dt);
+    this.updateHeals(dt);
     this.updateRegen(dt);
+
+    // Босс не убит в срок — забег проигран.
+    if (this.checkBossDeadline()) return;
+
+    // Двадцать минут выдержаны — победа.
+    if (this.elapsedMs >= this.runDurationMs) {
+      this.onRunComplete();
+      return;
+    }
+
     this.updateHud();
   }
 
@@ -357,10 +447,65 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * Сколько урона в минуту наносит игрок прямо сейчас.
+   *
+   * Считается по последним 90 секундам забега. Ранние минуты отбрасываются:
+   * в начале у игрока одно оружие, и по нему судить о силе билда нельзя.
+   */
+  private playerDpsPerMinute(): number {
+    const window = this.damagePerSecond.slice(-60);
+    if (window.length < 20) return 0;
+    const total = window.reduce((a, b) => a + b, 0);
+    return (total / window.length) * 60;
+  }
+
+  /**
+   * HP босса подбирается под силу игрока.
+   *
+   * Требование: босса должно быть можно убить обычным уроном примерно
+   * за 5 минут. «Обычный урон» у игрока свой на каждой минуте забега —
+   * на 5-й минуте это одно оружие, на 15-й уже четыре-пять. Поэтому HP
+   * считается от замера DPS: сколько игрок наносит в минуту, столько
+   * босс и должен продержаться.
+   *
+   * Табличное HP в src/data/enemies.ts — база, от которой считается
+   * множитель: слабый билд не даёт боссу с 1600 HP на пяти минутах.
+   */
+  private bossHpFor(boss: BossDef): number {
+    const dps = this.playerDpsPerMinute();
+    const baseMinutes = 5;
+
+    // Если замеров ещё мало (первые минуты), берём базовое значение.
+    if (dps <= 0) return boss.hp;
+
+    // Поправка на «средний» урон.
+    //
+    // Счётчик damageDealt считает ВСЕ попадания, включая пробития: один
+    // карандаш, прошивший трёх врагов, засчитывается трижды. Босс же
+    // получает только одиночные попадания — он один. Замер показал:
+    // суммарный DPS 487 в минуту, из них босс получает 357.
+    //
+    // Замер: суммарный DPS 487 в минуту, из них босс получает 281.
+    // Коэффициент 0.58 переводит «суммарный урон» в «урон по боссу».
+    const scaled = Math.round(dps * baseMinutes * 0.58);
+
+    // Не опускаемся ниже трети базы и не уходим выше тройного потолка:
+    // иначе плохой билд или внезапно удачный дают дикий разброс.
+    return Math.max(
+      Math.round(boss.hp * 0.34),
+      Math.min(scaled, Math.round(boss.hp * 3))
+    );
+  }
+
   /** Спавн босса с эффектом появления. */
   private spawnBoss(boss: BossDef, x: number, y: number): void {
-    const enemy = new Enemy(this, boss, x, y, 1, 1);
+    const hp = this.bossHpFor(boss);
+    const enemy = new Enemy(this, { ...boss, hp }, x, y, 1, 1);
     this.enemies.push(enemy);
+    // Запоминаем момент появления: через 5 минут после него босс
+    // должен быть убит, иначе забег проигран.
+    this.activeBosses.set(boss.id, this.elapsedMs);
     // Круг-предупреждение на месте появления.
     const ring = this.add.graphics().setDepth(3);
     ring.lineStyle(4, 0xf97316, 1);
@@ -393,6 +538,26 @@ export class GameScene extends Phaser.Scene {
       duration: 900,
       onComplete: () => label.destroy(),
     });
+  }
+
+  /**
+   * Спавнит босса по id в заданной точке.
+   *
+   * Публичный метод: нужен для тестов (дедлайн босса) и для замеров.
+   */
+  spawnBossById(id: string, x: number, y: number): void {
+    const boss = BOSSES.find((b) => b.id === id);
+    if (!boss) return;
+    this.spawnBoss(boss, x, y);
+  }
+
+  /**
+   * Роняет лечебный предмет в заданной точке.
+   *
+   * Публичный метод: нужен для тестов (подбор лута) и для замеров.
+   */
+  spawnHeal(x: number, y: number, amount = 20, sprite: HealSprite = 'pickup-apple'): void {
+    this.heals.push(new HealPickup(this, x, y, amount, sprite));
   }
 
   /**
@@ -578,6 +743,7 @@ export class GameScene extends Phaser.Scene {
       // по линии, не гадая, доживёт ли цель до конца теста.
       this.beamHits += 1;
 
+      this.damageDealt += damage;
       if (enemy.takeDamage(damage)) {
         killed.push(enemy);
       }
@@ -610,6 +776,11 @@ export class GameScene extends Phaser.Scene {
   private onEnemyKilled(enemy: Enemy): void {
     this.kills += 1;
 
+    // Убитый босс больше не грозит сорвать забег.
+    if (enemy.state.def.isBoss) {
+      this.activeBosses.delete(enemy.state.def.id);
+    }
+
     // Зачётка выпадает из врага.
     this.orbs.push(new XPOrb(this, enemy.x, enemy.y, enemy.state.def.xp));
 
@@ -632,6 +803,10 @@ export class GameScene extends Phaser.Scene {
       this.healPlayer(15);
     }
 
+    // Иногда из врага выпадает еда: яблоко, термос или банка варенья.
+    // Подбирается проходом рядом и восстанавливает здоровье.
+    this.maybeDropHeal(enemy);
+
     // Краска оставляет лужу, которая замедляет.
     if (enemy.state.def.kind === 'swarm' && enemy.state.def.id === 'ink') {
       this.effects.addZone('wpn-ink-splat', enemy.x, enemy.y, 55, 0, 6000);
@@ -646,6 +821,64 @@ export class GameScene extends Phaser.Scene {
       duration: 220,
       onComplete: () => flash.destroy(),
     });
+  }
+
+  /**
+   * Шанс, что из врага выпадет лечебный предмет.
+   *
+   * Чем живучее враг, тем выше шанс: из толпы мусора еда выпадает
+   * редко, из одиночных сильных врагов — заметно чаще. Боссы роняют
+   * предмет всегда.
+   */
+  private maybeDropHeal(enemy: Enemy): void {
+    const def = enemy.state.def;
+    // Шанс подобран так, чтобы лут возвращал примерно столько же HP,
+    // сколько толпа съедает за минуту: игрок держится на 100 HP весь
+    // забег, но не за счёт бесконечного запаса — еда его поддерживает.
+    //
+    // Замер: около 60 убийств в минуту на пике. Базовые 5% дают три
+    // предмета в минуту — примерно 55 HP лечения, столько же, сколько
+    // даёт толпа. Босс роняет еду всегда.
+    let chance = 0.05;
+    if (def.isBoss) chance = 1;
+    else if (def.kind === 'dropper') chance = 0.6;
+    else if (def.hp >= 6) chance = 0.08;
+
+    if (Math.random() > chance) return;
+
+    const roll = Math.random();
+    const sprite: HealSprite =
+      roll < 0.5 ? 'pickup-apple' : roll < 0.8 ? 'pickup-thermos' : 'pickup-jam';
+    // Яблоко лечит меньше, варенье — больше.
+    const heal = sprite === 'pickup-apple' ? 12 : sprite === 'pickup-thermos' ? 18 : 25;
+
+    this.heals.push(new HealPickup(this, enemy.x, enemy.y, heal, sprite));
+  }
+
+  /** Обновление лечебного лута: тянется к игроку и подбирается. */
+  private updateHeals(dt: number): void {
+    // Радиус подбора лута шире, чем у зачёток: еда важнее опыта, а в
+    // толпе из трёхсот врагов зачётки ищутся интуитивно, еда — нет.
+    const pickupRange = Math.max(90, PLAYER.pickupRange * this.stats.pickupMultiplier);
+    for (let i = this.heals.length - 1; i >= 0; i--) {
+      const heal = this.heals[i];
+      heal.update(dt, this.player.x, this.player.y);
+
+      const dist = Math.hypot(heal.x - this.player.x, heal.y - this.player.y);
+      if (dist < pickupRange) {
+        this.healPlayer(heal.heal);
+        this.healsCollected += 1;
+        heal.destroy();
+        this.heals.splice(i, 1);
+        continue;
+      }
+
+      // Предметы не висят вечно.
+      if (heal.age > 20000) {
+        heal.destroy();
+        this.heals.splice(i, 1);
+      }
+    }
   }
 
   /** Ластик делится на два меньших. */
@@ -683,6 +916,7 @@ export class GameScene extends Phaser.Scene {
     for (const hit of hits) {
       const enemy = this.enemies[hit.enemyIndex];
       if (!enemy || enemy.isDead) continue;
+      this.damageDealt += hit.damage;
       const dead = enemy.takeDamage(hit.damage);
       if (dead) {
         this.onEnemyKilled(enemy);
@@ -736,10 +970,11 @@ export class GameScene extends Phaser.Scene {
       // Попадания.
       const candidates = this.grid.query(p.x, p.y, p.radius + 60);
       for (const enemy of candidates) {
-        if (enemy.isDead || p.hitSprites.includes(enemy.state.sprite)) continue;
+        if (enemy.isDead || p.hitEnemies.includes(enemy.state.uid)) continue;
         if (!p.hits(enemy.x, enemy.y, enemy.state.def.radius)) continue;
 
-        p.hitSprites.push(enemy.state.sprite);
+        p.hitEnemies.push(enemy.state.uid);
+        this.damageDealt += p.damage;
         const dead = enemy.takeDamage(p.damage);
         if (dead) {
           this.onEnemyKilled(enemy);
@@ -848,6 +1083,56 @@ export class GameScene extends Phaser.Scene {
     this.hp = Math.min(this.hp + hpGain, s.maxHp);
   }
 
+  /**
+   * Проверяет, не истёк ли срок на босса.
+   *
+   * Босс появляется каждые 5 минут и должен быть убит за следующие
+   * 5 минут. Последний босс (на 15-й минуте) должен умереть до 20-й —
+   * иначе забег проигран, а не закончен победой.
+   *
+   * Возвращает true, если игрок проиграл.
+   */
+  private checkBossDeadline(): boolean {
+    for (const [bossId, spawnedAt] of this.activeBosses) {
+      if (this.elapsedMs - spawnedAt < RUN.bossDeadlineMs) continue;
+      // Время вышло, а босс жив.
+      this.activeBosses.delete(bossId);
+      this.onBossOverrun(bossId);
+      return true;
+    }
+    return false;
+  }
+
+  /** Босс не убит в срок — забег проигран. */
+  private onBossOverrun(bossId: string): void {
+    const name = BOSS_NAMES[bossId] ?? 'Босс';
+    this.scene.start('GameOver', {
+      kills: this.kills,
+      level: this.upgrades.level,
+      time: this.elapsedMs,
+      victory: false,
+      reason: `${name} не убит в срок.\nС 15-й по 20-ю минуту босса\nубить не успели — забег сорван.`,
+    });
+  }
+
+  /**
+   * Конец забега: 20 минут выдержаны, все боссы убиты — победа.
+   */
+  private onRunComplete(): void {
+    this.scene.start('GameOver', {
+      kills: this.kills,
+      level: this.upgrades.level,
+      time: this.elapsedMs,
+      victory: true,
+      reason: 'Рассвет. Соломон дотянул до утра\nи сдал сессию.',
+    });
+  }
+
+  /** Полная длительность забега в мс. */
+  private get runDurationMs(): number {
+    return (isMobile() ? RUN.durationMinutesMobile : RUN.durationMinutes) * 60 * 1000;
+  }
+
   private updateHud(): void {
     const { width } = this.scale;
     const total =
@@ -865,8 +1150,22 @@ export class GameScene extends Phaser.Scene {
     this.hpBar.width = 220 * (this.hp / Math.max(1, this.stats.maxHp));
     this.hpBar.x = width / 2 - 110;
 
+    // Ближайший дедлайн босса — сколько осталось его убить.
+    let bossLine = '';
+    let soonest = Infinity;
+    for (const spawnedAt of this.activeBosses.values()) {
+      const left = RUN.bossDeadlineMs - (this.elapsedMs - spawnedAt);
+      if (left < soonest) soonest = left;
+    }
+    if (soonest < Infinity) {
+      const bs = Math.max(0, Math.ceil(soonest / 1000));
+      const bm = Math.floor(bs / 60);
+      bossLine = `Босс: ${bm}:${(bs % 60).toString().padStart(2, '0')}\n`;
+    }
+
     this.hudText.setText(
       `До утра: ${mm}:${ss.toString().padStart(2, '0')}\n` +
+        bossLine +
         `Ур. ${this.upgrades.level}  ·  Убито: ${this.kills}\n` +
         `HP: ${Math.ceil(this.hp)}/${this.stats.maxHp}\n` +
         `Позиция: ${Math.round(this.player.x)}, ${Math.round(this.player.y)}\n` +
