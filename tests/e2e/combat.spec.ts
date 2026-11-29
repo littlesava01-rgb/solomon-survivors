@@ -104,16 +104,16 @@ test.describe('Боевой цикл', () => {
     // Первый враг появляется сразу.
     expect(first.enemies).toBeGreaterThan(0);
 
-    // За 6 секунд интервал спавна (2 с) должен дать несколько волн.
-    await page.waitForTimeout(6000);
+    // Ждём несколько волн. Интервал спавна в начале забега — 1.8 с,
+    // так что за 7 секунд приходит четыре волны.
+    await page.waitForTimeout(7000);
     const later = await readCombat(page);
 
     // Таймер «До утра» считает ВНИЗ, поэтому время идёт — значит меньше.
     expect(later.gameSeconds).toBeLessThan(first.gameSeconds);
-    // Всего выпущено врагов должно заметно вырасти: за 6 с при интервале
-    // 2 с это минимум три волны.
-    expect(later.spawned).toBeGreaterThan(first.spawned + 1);
-    expect(later.spawned).toBeGreaterThanOrEqual(3);
+    // Всего выпущено врагов должно заметно вырасти.
+    expect(later.spawned).toBeGreaterThan(first.spawned + 2);
+    expect(later.spawned).toBeGreaterThanOrEqual(4);
   });
 
   test('оружие убивает врагов и роняет зачётки', async ({ page }) => {

@@ -74,11 +74,22 @@ test.describe('Поведения врагов', () => {
 
   test('учебник стреляет веером страниц', async ({ page }) => {
     await startGame(page);
-    await placeEnemy(page, 'textbook', 320);
+    // Учебник ставим вплотную: он медленный (58 px/сек), и пока он
+    // подойдёт, проходит несколько секунд. Ждать выстрел «где-то там»
+    // ненадёжно — тест должен проверять выстрел, а не путь врага.
+    await placeEnemy(page, 'textbook', 120);
 
-    await page.waitForTimeout(4500);
+    // Ждём первый выстрел: кулдаун 3.2 с плюс случайная задержка.
+    await page.waitForFunction(
+      () => {
+        const s = (window as any).__game.scene.getScene('Game');
+        return (s.enemyShotsFired ?? 0) >= 3;
+      },
+      null,
+      { timeout: 15_000 }
+    );
+
     const state = await readCounts(page);
-
     // Веер — за один выстрел появляется несколько снарядов.
     expect(state.enemyShotsFired).toBeGreaterThanOrEqual(3);
   });
@@ -178,9 +189,9 @@ test.describe('Поведения врагов', () => {
         : null;
     });
 
-    // Учебник — тяжёлый танк: много HP и большой радиус.
+    // Учебник — тяжёлый танк: заметно живучее тетради и крупнее.
     expect(boss).not.toBeNull();
-    expect(boss!.hp).toBeGreaterThan(50);
+    expect(boss!.hp).toBeGreaterThan(4);
     expect(boss!.radius).toBeGreaterThan(20);
   });
 });

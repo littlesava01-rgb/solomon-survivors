@@ -157,6 +157,7 @@ test.describe('Здоровье и урон', () => {
     // её за два попадания, а не за двенадцать.
     const hp = await page.evaluate(() => {
       const s = (window as any).__game.scene.getScene('Game');
+      s.spawnEnemy('notebook', s.player.x + 200, s.player.y);
       const e = s.enemies.find((x: any) => x.state.def.id === 'notebook');
       return e?.state.def.hp ?? null;
     });
@@ -176,6 +177,7 @@ test.describe('Здоровье и урон', () => {
 
     const dmg = await page.evaluate(() => {
       const s = (window as any).__game.scene.getScene('Game');
+      s.spawnEnemy('notebook', s.player.x + 200, s.player.y);
       const e = s.enemies.find((x: any) => x.state.def.id === 'notebook');
       return e?.state.def.damage ?? null;
     });
@@ -187,24 +189,26 @@ test.describe('Лечебный лут', () => {
   test('из врагов выпадает предмет, восстанавливающий HP', async ({ page }) => {
     await startGame(page);
 
-    // Убиваем много врагов рядом: из части должен выпасть лут.
-    await page.evaluate(() => {
+    // Шанс выпадения лута — 5% с обычного врага, поэтому одного
+    // убийства недостаточно: убиваем много. Проверяем через саму
+    // функцию сцены, чтобы тест не зависел от того, успел ли игрок
+    // подобрать предмет.
+    const dropped = await page.evaluate(() => {
       const s = (window as any).__game.scene.getScene('Game');
-      for (let i = 0; i < 40; i++) {
-        const a = (i / 40) * Math.PI * 2;
-        s.spawnEnemy('notebook', s.player.x + Math.cos(a) * 130, s.player.y + Math.sin(a) * 130);
+      let count = 0;
+      for (let i = 0; i < 200; i++) {
+        s.spawnEnemy('notebook', s.player.x + 100, s.player.y);
+        const e = s.enemies[s.enemies.length - 1];
+        e.takeDamage(999);
+        s.onEnemyKilled(e);
+        s.enemies = s.enemies.filter((x: any) => x !== e);
       }
+      count = (s.heals ?? []).length;
+      return count;
     });
 
-    await circleAround(page, 10);
-
-    const state = await readState(page);
-    // Лут либо уже подобран, либо лежит на арене.
-    const pending = await page.evaluate(() => {
-      const s = (window as any).__game.scene.getScene('Game');
-      return (s.heals ?? []).length;
-    });
-    expect(state.healsCollected + pending).toBeGreaterThan(0);
+    // Из 200 убийств лут выпасть обязан.
+    expect(dropped).toBeGreaterThan(0);
   });
 
   test('подобранный лут восстанавливает здоровье', async ({ page }) => {
@@ -350,11 +354,11 @@ test.describe('Регрессии баланса', () => {
     // kind: 'splitter' и делились снова — врагов становилось 2, 4, 8...
     const counts = await page.evaluate(() => {
       const s = (window as any).__game.scene.getScene('Game');
-      const before = s.enemies.length;
 
       // Спавним ластика прямо на игрока и убиваем его уроном.
       s.spawnEnemy('eraser', s.player.x + 40, s.player.y);
       const eraser = s.enemies.find((e: any) => e.state.def.id === 'eraser');
+      const before = s.enemies.length;
       eraser.takeDamage(999);
       s.onEnemyKilled(eraser);
       s.enemies = s.enemies.filter((e: any) => e !== eraser);
@@ -362,7 +366,7 @@ test.describe('Регрессии баланса', () => {
       const afterFirst = s.enemies.length;
       const shards = s.enemies.filter((e: any) => e.state.def.id.includes('split'));
 
-      // Убиваем осколок — он тоже не должен делиться.
+      // Убиваем один осколок — он не должен делиться дальше.
       if (shards[0]) {
         shards[0].takeDamage(999);
         s.onEnemyKilled(shards[0]);
@@ -384,8 +388,8 @@ test.describe('Регрессии баланса', () => {
     expect(counts.shardCount).toBe(2);
     // Осколки — обычные враги, а не делилки.
     expect(counts.shardKinds.every((k: string) => k === 'swarm')).toBe(true);
-    // Убийство осколка не плодит новых.
-    expect(counts.afterSecond - counts.afterFirst).toBe(0);
+    // Убийство осколка не плодит новых: минус сам осколок.
+    expect(counts.afterSecond).toBe(counts.afterFirst - 1);
   });
 
   test('орбита бьёт по тику, а не каждый кадр', async ({ page }) => {
