@@ -39,7 +39,7 @@ export class SpawnManager {
     );
   }
 
-  /** Множитель HP врагов на текущий момент. */
+  /** Множитель HP врагов на текущий момент. 
   hpMultiplierFor(elapsedMs: number): number {
     const minutes = elapsedMs / 60000;
     return Math.min(
@@ -47,7 +47,7 @@ export class SpawnManager {
       1 + minutes * SCALING.hpPerMinute
     );
   }
-
+*/
   /** Множитель скорости врагов на текущий момент. */
   speedMultiplierFor(elapsedMs: number): number {
     const minutes = elapsedMs / 60000;
